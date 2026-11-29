@@ -122,6 +122,32 @@ library. Rendered page images are cached under `~/base/reader/cache/`
   page is fetched only when you switch the view to `pdf` / `split` (opt-in,
   rendered with PyMuPDF and disk-cached). Pages without OCR text (scanned /
   image-only) show "— no OCR text on this page —".
+- **Reading experience (phone + laptop)** — the reader is usable one-handed
+  on a phone at `http://<host>:8071/book/…` and full-screen on a laptop:
+  - **Fullscreen reading** — `⛶` button or the `f` key: the header, toolbar
+    and all panels disappear; the page fills the screen (a subtle title/page
+    bar fades in on each turn, `Esc` or the `✕` button exits). On a laptop
+    the browser is already in a tab, so this is a layout mode, not the
+    Fullscreen API — nothing is ever trapped.
+  - **Page turns** — on touch: **swipe left → next page, swipe right →
+    previous** (vertical swipes still scroll the text naturally, and a tap
+    still selects text outside fullscreen). Inside fullscreen, **tap the
+    left/right screen edge** to turn; a center tap just re-shows the status
+    bar. On the keyboard: `←`/`→`, `n`/`p`, space/PageUp-Down, Home/End.
+  - **Double-tap anywhere** — opens the quick menu: go to page (slider +
+    number), toggle the reading-list bookmark, fullscreen on/off, switch
+    text/pdf/split view, text size A−/A+, and in-book search.
+  - **Position memory** — the page you're on is auto-saved (throttled, and
+    flushed on tab close/backgrounding) and **syncs across devices** via the
+    server store: open the same book on your phone and it resumes where the
+    laptop left off (`?p=N` in the URL always wins over the saved position).
+  - **Reading list (bookmarks)** — the `🔖` button (toolbar, quick menu, or
+    double-tap) adds the book to your reading list with its current page.
+    The library home shows a **"reading now"** section ("continue where you
+    left off", newest first, ✕ to drop) and every book tile carries a
+    `resume p. N` badge. Backed by `GET/POST /api/bookmarks` (a small
+    `bookmarks.json` on the server — positions survive phone/browser wipes
+    and are shared by all your devices; capped at the 500 most-recent books).
 - **Ask** (`ask the library` in the header) — RAG answers. You ask a natural
   question; the app does **hybrid retrieval** (a dense bge-m3 vector search
   *and* a BM25 full-text search, RRF-fused by Qdrant itself) and hands the top
@@ -157,6 +183,8 @@ library. Rendered page images are cached under `~/base/reader/cache/`
 | `GET /api/index/status` | Qdrant / Ollama / indexer health + coverage |
 | `POST /api/index/start` | start `index_books.py` in the background (409 if running) |
 | `POST /api/index/stop` | SIGTERM the indexer (404 if not running) |
+| `GET /api/bookmarks` | all saved reading positions + bookmarks (newest first; entries include `path`, `page`, `bookmarked`, cached `title`/`authors`/`ddc`/`pages`) |
+| `POST /api/bookmarks` | upsert one book: `{path, page?, bookmark?, title?, authors?, ddc?, pages?}` — `page` auto-saves the last read position, `bookmark` toggles the reading list. 400 bad page, 404 not a book |
 | `GET /book/<path>?p=N`, `GET /browse/<path>`, `GET /ask` | SPA deep links (refresh-safe) |
 
 ## `/v1` — the stable machine API

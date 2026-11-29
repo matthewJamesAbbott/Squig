@@ -183,6 +183,15 @@ Qdrant/GUI/reader/bridge need the script (or the `run.sh` helpers).
   switch to `pdf` / `split` (PyMuPDF, LRU disk cache ≤ 1500 files / 600 MB).
   Works for **every ingested format**: PDFs render from the source; converted
   and text books show their stored page images.
+  - **Phone/laptop reading mode** (2026-11-29): fullscreen reading (⛶ / `f`)
+    hides all chrome so the page fills the screen; **swipe left/right turns
+    pages** on touch (tap edges also turn inside fullscreen); **double-tap**
+    opens a quick menu (go-to-page slider, bookmark, fullscreen, view switch,
+    text size, in-book search). Your **position auto-saves and syncs across
+    devices** (server store, `?p=N` always wins), and the **reading list**
+    (🔖 toolbar/menu button) shows a "reading now" section on the home view
+    with `resume p. N` badges. `GET/POST /api/bookmarks` (small
+    `bookmarks.json`, capped at 500 books).
 - **Ask** ("ask the library") — hybrid retrieval (bge-m3 dense + BM25,
   RRF-fused by Qdrant) → top ~12 pages → LLM answers *only from them* with
   `[1] [2]` citations; every citation deep-links into the reader split view.
@@ -255,7 +264,7 @@ OCR fine there. If a 3000-page monster or heavy colour work OOMs it, use a
 free V100 (`--device cuda:0` after unloading the squig LLM, or the incoming
 16 GB V100 when it arrives).
 
-## 9. Current status (2026-11-25)
+## 9. Current status (2026-11-29)
 
 - **Library**: 650 book parquets, ~23 GB, in the DDC tree; Qdrant `ddc-books`
   = **186,938 points** (650/650 books indexed). Reader/dashboard/MCP/OWUI
@@ -297,6 +306,24 @@ free V100 (`--device cuda:0` after unloading the squig LLM, or the incoming
   safe), dead `running` files are auto-marked `stopped` after 10 min,
   pipeline cards show `input → output`, and the shared base checkpoint
   merges on save so concurrent runs can't drop each other's completions.
+- **Reader phone/laptop reading mode** (2026-11-29, `reader/app.py` +
+  `reader/templates/index.html`): added a fullscreen reading mode (⛶ / `f`
+  hides all chrome, page fills the screen, tap the left/right edge to turn
+  pages, Esc/✕ exits), **touch swipe left→next / right→previous** (vertical
+  still scrolls; taps still select text outside fullscreen), **double-tap →
+  quick menu** (go-to-page slider + number, reading-list bookmark,
+  fullscreen, text/pdf/split switch, text size A−/A+, in-book search),
+  **position memory** (auto-saved on every page change, throttled + flushed
+  on tab close; **syncs across devices** via a server store, `?p=N` always
+  wins), and a **reading-list / bookmark system** (🔖 toolbar + menu button;
+  "reading now" section on the home view with `resume p. N` badges on tiles,
+  newest-first, ✕ to drop). Backed by `GET/POST /api/bookmarks` — a small
+  `bookmarks.json` on the server (positions survive phone/browser wipes,
+  capped at the 500 most-recent books; `/api/book` now returns `last_page` +
+  `bookmarked`). Verified: 55-case functional suite running the real inline
+  script in QuickJS against a DOM stub + fake fetch (fullscreen/gestures/
+  menu/bookmarks/position round-trips), plus live curl checks of every new
+  endpoint.
 - **Known tree state**: ~520 pre-existing books reference page images in
   deleted staging dirs (their text/parquet is fine; re-OCR repairs images);
   5 pre-existing duplicate identities (validator lists them).
@@ -314,7 +341,7 @@ free V100 (`--device cuda:0` after unloading the squig LLM, or the incoming
 | `~/base/validate_ddc_tree.py` | stage 4 (audit) |
 | `~/DDC/indexer/index_books.py` | stage 5 (Qdrant indexing) |
 | `~/base/gui/` | dashboard (:8070): `app.py`, `templates/`, `config.json`, `run.sh`, `set_gpu_power.sh` |
-| `~/base/reader/` | reader (:8071): `app.py`, `mcp_server.py` (13 MCP tools), `ddc_owui.py` (bridge :8072), `ddq` (CLI), `hits_db.py`, `query-ollama.sh` (CPU embed worker), `start-all.sh` |
+| `~/base/reader/` | reader (:8071): `app.py`, `mcp_server.py` (13 MCP tools), `ddc_owui.py` (bridge :8072), `ddq` (CLI), `hits_db.py`, `bookmarks.json` (reading positions + reading list, `GET/POST /api/bookmarks`), `query-ollama.sh` (CPU embed worker), `start-all.sh` |
 | `~/base/PIPELINE.md`, `~/base/SYSTEM.md`, `~/base/reader/README.md`, `~/DDC/indexer/README.md` | documentation |
 | `~/.ddc-progress/` | live pipeline state files (ocr_*.json, index_*.json) |
 | `~/squig-llm.log` | vLLM load log; `~/scripts/squig*` | LLM profile launchers |

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>DDC Book Reader</title>
 <style>
   :root {
@@ -193,6 +193,82 @@
   .ask-steps .step .ms { opacity: .6; }
   .ask-steps .step .note { color: var(--text); font-family: inherit; font-size: 12.5px;
                            margin: 2px 0 2px 18px; font-style: italic; }
+
+  /* ── fullscreen reading mode ─────────────────────────── */
+  body.fs { overscroll-behavior: none; }
+  body.fs header.top, body.fs .crumbs, body.fs .reader-head,
+  body.fs .toolbar, body.fs .flash { display: none !important; }
+  body.fs main { padding: 0; }
+  body.fs .panes { position: fixed; inset: 0; height: 100dvh; min-height: 0;
+                   border: 0; border-radius: 0; z-index: 30; }
+  body.fs .text-pane { padding: 10px 4px; }
+  body.fs .text-pane .inner { padding: 26px 18px; }
+  body.fs .pdf-pane img { margin: 6px 0; }
+  .panes { touch-action: pan-y pinch-zoom; -webkit-tap-highlight-color: transparent; }
+  .fs-status { position: fixed; top: 0; left: 0; right: 0; z-index: 34;
+               display: flex; gap: 10px; align-items: baseline;
+               padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top));
+               background: linear-gradient(rgba(7,10,14,.88), rgba(7,10,14,0));
+               color: var(--text); pointer-events: none; opacity: 0;
+               transition: opacity .4s; font-size: 13px; }
+  .fs-status .t { font-weight: 650; flex: 1; overflow: hidden;
+                  text-overflow: ellipsis; white-space: nowrap; }
+  .fs-status .p { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .fs-status.show { opacity: 1; }
+  .tap-flash { position: fixed; top: 44%; z-index: 35; font-size: 72px; line-height: 1;
+               color: rgba(20,28,42,.5); text-shadow: 0 0 16px rgba(255,255,255,.7);
+               pointer-events: none; opacity: 0; transition: opacity .5s ease;
+               font-family: system-ui; user-select: none; }
+  .tap-flash.show { opacity: 1; transition: none; }
+  .toolbar .bm-btn.on { background: var(--accent); color: #0b1220;
+                        border-color: var(--accent); font-weight: 650; }
+
+  /* ── double-tap quick menu (sheet) ───────────────────── */
+  .sheet-back { position: fixed; inset: 0; background: rgba(4,7,11,.55); z-index: 70;
+                animation: fadein .15s forwards; }
+  @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; margin: 0 auto; width: 100%;
+           max-height: 84dvh; overflow-y: auto; overscroll-behavior: contain;
+           background: var(--panel); border: 1px solid var(--border); border-bottom: 0;
+           border-radius: 14px 14px 0 0; z-index: 71;
+           padding: 13px 15px calc(15px + env(safe-area-inset-bottom));
+           transform: translateY(102%); animation: sheetup .2s forwards; }
+  @keyframes sheetup { to { transform: translateY(0); } }
+  @media (min-width: 700px) {
+    .sheet { left: 50%; right: auto; top: 50%; bottom: auto; width: 520px;
+             border-bottom: 1px solid var(--border); border-radius: 14px;
+             transform: translate(-50%, -50%); animation: sheetpop .16s forwards; }
+    @keyframes sheetpop { from { opacity: 0; transform: translate(-50%, -47%); }
+                          to   { opacity: 1; transform: translate(-50%, -50%); } }
+  }
+  .sheet .sh-h { display: flex; align-items: center; gap: 10px; }
+  .sheet .sh-h .t { font-weight: 650; font-size: 14px; flex: 1; overflow: hidden;
+                    text-overflow: ellipsis; white-space: nowrap; }
+  .sheet .sh-x { background: transparent; border: 0; color: var(--dim);
+                 font-size: 17px; padding: 2px 9px; }
+  .sheet .prog { font-size: 12px; color: var(--dim); margin: 4px 0 10px; }
+  .sheet .row { display: flex; gap: 8px; align-items: center; margin: 10px 0;
+                flex-wrap: wrap; }
+  .sheet .row .lbl { font-size: 12px; color: var(--dim); min-width: 72px; }
+  .sheet .row .lbl.sm { min-width: 0; flex: none; }
+  .sheet input[type=range] { flex: 1 1 150px; accent-color: var(--accent); min-width: 110px; }
+  .sheet input[type=number] { width: 84px; text-align: center; }
+  .sheet .btns button { flex: 1 1 auto; font-size: 13px; padding: 8px 10px; }
+  .sheet .search input { flex: 1 1 180px; }
+  .sheet .sres { margin: 8px 0 2px; max-height: 190px; overflow-y: auto;
+                 border: 1px solid var(--border); border-radius: 8px; }
+  .sheet .sres .item { padding: 8px 12px; cursor: pointer; font-size: 12.5px;
+                       border-bottom: 1px solid var(--border); }
+  .sheet .sres .item:last-child { border-bottom: 0; }
+  .sheet .sres .item:hover { background: #232c3b; }
+  .sheet .sres .item .pg { color: var(--accent); font-weight: 700; margin-right: 8px; }
+  .sheet .sres .empty { padding: 10px 12px; color: var(--dim); font-size: 12.5px; }
+
+  /* ── reading list (bookmarks) in browse ──────────────── */
+  .tile .rn-x { float: right; color: var(--dim); font-size: 12px; cursor: pointer;
+                padding: 0 4px; }
+  .tile .rn-x:hover { color: var(--err); }
+  .badge.resume { color: var(--warn); border-color: rgba(229,163,75,.5); }
 </style>
 </head>
 <body>
@@ -216,6 +292,7 @@
 </header>
 
 <main id="main"><div class="loading">loading…</div></main>
+<div class="fs-status" id="fs-status"><span class="t"></span><span class="p"></span></div>
 <div class="flash" id="flash"></div>
 
 <script>
@@ -236,6 +313,89 @@ const state = { mode: 'browse', browsePath: '', book: null, cur: 0, view: 'text'
                 chat: [], lastSources: [], lastAsk: null, asking: false };
 let imgToken = 0;
 let statusTimer = 0;
+
+/* ── bookmarks / reading positions ─────────────────────── */
+/* path -> {page, bookmarked, title, ...} — primed at boot,
+   refreshed by every POST so the UI never has to re-fetch. */
+const bmmap = {};
+function bmPost(body) {
+  return fetch('/api/bookmarks', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) })
+    .then(async r => {
+      if (!r.ok) {
+        let m = r.statusText;
+        try { const j = await r.json(); m = j.error || j.message || m; } catch (e) {}
+        throw new Error(m);
+      }
+      return r.json();
+    }).then(j => j.entry);
+}
+async function loadBm() {
+  try { Object.assign(bmmap, (await api('/api/bookmarks')).books); } catch (e) {}
+}
+function bmEntry(path) { return bmmap[path] || {}; }
+
+/* last-page autosave: mark dirty on every page change; a 1.2 s interval
+   flushes at most one POST per book; pagehide/hidden flush immediately so
+   closing the phone mid-book never loses the position. */
+let posDirty = 0;
+function markPos() { posDirty = Date.now(); }
+function postPos() {
+  if (!state.book) return;
+  const b = state.book;
+  bmPost({ path: b.path, page: state.cur, title: b.title, authors: b.authors,
+           ddc: b.ddc, pages: b.page_nums.length })
+    .then(e => { bmmap[b.path] = e; })
+    .catch(() => {});
+}
+function flushPos() {
+  if (!posDirty) return;
+  posDirty = 0;
+  postPos();
+}
+setInterval(flushPos, 1200);
+window.addEventListener('pagehide', flushPos);
+document.addEventListener('visibilitychange',
+  () => { if (document.visibilityState === 'hidden') flushPos(); });
+
+function bmToggle() {
+  const b = state.book; if (!b) return;
+  const on = !!(bmEntry(b.path).bookmarked || b.bookmarked);  // currently on?
+  bmPost({ path: b.path, bookmark: !on, page: state.cur,
+           title: b.title, authors: b.authors, ddc: b.ddc,
+           pages: b.page_nums.length })
+    .then(e => {
+      bmmap[b.path] = e; b.bookmarked = !on; refreshBmUi();
+      flash(!on ? 'added to your reading list' : 'removed from your reading list');
+      if (sheetOpen()) openSheet();   // refresh the menu's button label
+    })
+    .catch(e2 => flash(e2.message));
+}
+function refreshBmUi() {
+  const t = $('tb-bm'); if (!t || !state.book) return;
+  const on = !!bmEntry(state.book.path).bookmarked || !!state.book.bookmarked;
+  t.classList.toggle('on', on);
+  t.textContent = on ? '🔖 reading' : '🔖';
+  t.title = on ? 'in your reading list — click to remove'
+               : 'add to your reading list';
+}
+
+/* text size (persisted per browser) */
+const FSCALE_KEY = 'ddc-fscale';
+function fscale() { return parseFloat(localStorage.getItem(FSCALE_KEY)) || 1; }
+function applyFscale() {
+  const el = $('page-text');
+  if (el) el.style.fontSize = (18 * fscale()).toFixed(1) + 'px';
+}
+function shFont(d) {
+  const v = Math.min(1.6, Math.max(0.7,
+    Math.round((fscale() + d * 0.1) * 10) / 10));
+  localStorage.setItem(FSCALE_KEY, String(v));
+  applyFscale();
+  const lbl = $('sh-font');
+  if (lbl) lbl.textContent = Math.round(v * 100) + '%';
+}
 
 function flash(msg, ms = 4200) {
   const f = $('flash');
@@ -332,6 +492,7 @@ async function renderBrowse() {
   catch (e) { $('grid-wrap').innerHTML = `<div class="loading" style="color:var(--err)">${e.message}</div>`; return; }
 
   let h = '';
+  if (!state.browsePath) h += readingNowHtml();
   if (j.dirs.length) {
     h += `<div class="sec-h">📂 ${j.dirs.length} folder${j.dirs.length > 1 ? 's' : ''}</div>
           <div class="grid">` +
@@ -343,15 +504,19 @@ async function renderBrowse() {
   if (j.books.length) {
     h += `<div class="sec-h">📖 ${j.books.length} book${j.books.length > 1 ? 's' : ''}</div>
           <div class="grid">` +
-      j.books.map(b =>
-        `<div class="tile" onclick="openBookLink('${b.path.replace(/'/g, "\\'")}')">
+      j.books.map(b => {
+        const bm = bmEntry(b.path);
+        return `<div class="tile" onclick="openBookLink('${b.path.replace(/'/g, "\\'")}')">
            <div class="t">${esc(b.title)}</div>
            <div class="m">
              ${b.authors ? `<span>${esc(b.authors)}</span>` : ''}
              <span>${b.pages} pages</span>
+             ${bm.page ? `<span class="badge resume">resume p. ${bm.page}</span>` : ''}
+             ${bm.bookmarked ? `<span class="badge" style="color:var(--warn);border-color:rgba(229,163,75,.5)">🔖</span>` : ''}
              ${b.ddc ? `<span class="badge ddc">${esc(b.ddc)}</span>` : ''}
              ${b.has_pdf ? `<span class="badge pdf">PDF</span>` : ''}
-           </div></div>`).join('') + `</div>`;
+           </div></div>`;
+      }).join('') + `</div>`;
   }
   if (!j.dirs.length && !j.books.length)
     h = `<div class="loading">empty folder</div>`;
@@ -361,6 +526,44 @@ function openBookLink(path, page) { location.assign(bookUrl(path, page || null))
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g,
     c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+/* reading list (explicit bookmarks) — library home only */
+function readingNowHtml() {
+  // keys of bmmap are the canonical DDC-relative paths
+  const list = Object.entries(bmmap).filter(([p, e]) => e.bookmarked && e.page);
+  if (!list.length) return '';
+  list.sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
+  const when = ts => {
+    const s = Math.max(0, (Date.now() / 1000) - ts);
+    if (s < 90) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return Math.round(s / 86400) + ' d ago';
+  };
+  return `<div class="sec-h" style="margin-top:2px">📖 reading now · ${list.length}
+    <span style="text-transform:none;letter-spacing:0">— continue where you left off</span></div>
+    <div class="grid">` +
+    list.map(([path, e]) => {
+      const pct = e.pages ? Math.min(100, Math.round(100 * e.page / e.pages)) : null;
+      const p = String(path).replace(/'/g, "\\'");
+      return `<div class="tile" onclick="openBookLink('${p}', ${e.page})">
+        <div class="t">${esc(e.title || path.split('/').pop())}
+          <span class="rn-x" title="remove from reading list"
+                onclick="event.stopPropagation();bmRemove('${p}')">✕</span></div>
+        <div class="m">
+          ${e.authors ? `<span>${esc(e.authors)}</span>` : ''}
+          <span>p. ${e.page} of ${e.pages || '?'}</span>
+          ${pct != null ? `<span class="badge resume">${pct}%</span>` : ''}
+          ${e.ddc ? `<span class="badge ddc">${esc(e.ddc)}</span>` : ''}
+          <span>${when(e.updated || 0)}</span>
+        </div></div>`;
+    }).join('') + `</div>`;
+}
+function bmRemove(path) {
+  bmPost({ path, bookmark: false })
+    .then(e => { bmmap[path] = e; renderBrowse(); })
+    .catch(e2 => flash(e2.message));
 }
 
 /* ── one-machine status: Qdrant / Ollama / indexer ───────── */
@@ -430,13 +633,20 @@ async function openBook(path, qs) {
     state.view = ['text','pdf','split'].includes(qs.get('v')) ? qs.get('v') : 'text';
     if (!state.book.has_pdf && !state.book.has_images && state.view !== 'text') state.view = 'text';
     state.dpi = Math.min(320, Math.max(72, parseInt(qs.get('dpi') || '150', 10) || 150));
-    state.cur = validPage(qs.get('p')) || j.page_nums[0];
+    // ?p wins; otherwise resume where the reader left off last time
+    // (server-side saved position, synced across devices via /api/bookmarks).
+    state.cur = validPage(qs.get('p'))
+      || validPage(j.last_page != null ? String(j.last_page) : bmEntry(path).page)
+      || j.page_nums[0];
+    if (!qs.get('p') && state.cur !== j.page_nums[0])
+      flash(`resumed from p. ${state.cur}`, 3200);
   } catch (e) {
     main.innerHTML = `<div class="loading" style="color:var(--err)">${esc(e.message)}</div>`;
     state.book = null; return;
   }
   renderBookShell();
   loadPage();
+  postPos();   // persist "last opened here" even if the user never turns a page
 }
 
 function renderBookShell() {
@@ -466,6 +676,9 @@ function renderBookShell() {
              title="jump to page (Enter)">
       <button class="jump" style="padding:6px 9px" onclick="jumpTo()">go</button>
     </div>
+    <button id="tb-bm" class="bm-btn" onclick="bmToggle()" title="reading list">🔖</button>
+    <button id="tb-fs" onclick="toggleFs()"
+            title="fullscreen reading — no chrome, tap edges to turn pages, double-tap for the menu (f)">⛶</button>
     ${(b.has_pdf || b.has_images) ? `
     <div class="vbtns" id="vbtns">
       <button data-v="text">text</button>
@@ -502,12 +715,6 @@ function renderBookShell() {
   $('page-label').textContent = `${state.cur} / ${b.page_nums.length}`;
   $('page-input').value = state.cur;
   $('page-input').max = b.page_nums.length;
-  const setView = v => {
-    state.view = v;
-    $('panes').className = 'panes v-' + v;
-    document.querySelectorAll('#vbtns button').forEach(x =>
-      x.classList.toggle('on', x.dataset.v === v));
-  };
   setView(state.view);
   document.querySelectorAll('#vbtns button').forEach(btn =>
     btn.onclick = () => { setView(btn.dataset.v); loadPage(); pushUrl(); });
@@ -521,6 +728,17 @@ function renderBookShell() {
   bs.onkeydown = e => { if (e.key === 'Enter') bookSearch(); };
   bs.onblur = () => setTimeout(() => $('s-results').style.display = 'none', 250);
   setIdxChip();
+  refreshBmUi();
+  applyFscale();
+  bindPanesGestures($('panes'));
+}
+
+function setView(v) {
+  state.view = v;
+  const p = $('panes');
+  if (p) p.className = 'panes v-' + v;
+  document.querySelectorAll('#vbtns button').forEach(x =>
+    x.classList.toggle('on', x.dataset.v === v));
 }
 
 function setIdxChip() {
@@ -533,12 +751,15 @@ function step(d) {
   const ni = i + d;
   if (ni < 0 || ni >= state.book.page_nums.length) return;
   state.cur = state.book.page_nums[ni];
+  markPos();
   loadPage();
+  if (document.body.classList.contains('fs')) showFsStatus(1800);
 }
 function jumpTo() {
   const n = parseInt($('page-input').value, 10);
   if (!state.book.page_nums.includes(n)) { flash(`page ${n} not in this book`); return; }
   state.cur = n;
+  markPos();
   loadPage();
 }
 function updateToolbar() {
@@ -558,6 +779,7 @@ async function loadPage() {
   const showText = state.view !== 'pdf', showPdf = state.view !== 'text' && (b.has_pdf || b.has_images);
 
   if (showText) {
+    textPane.parentElement.scrollTop = 0;   // start each page from the top
     try {
       const j = await api(`/api/page?path=${encodeURIComponent(b.path)}&page=${state.cur}`);
       if (token !== imgToken) return;
@@ -611,9 +833,11 @@ async function bookSearch() {
 }
 function gotoPage(n) {
   state.cur = n;
+  markPos();
   $('s-results').style.display = 'none';
   loadPage();
-  $('page-text').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (document.body.classList.contains('fs')) showFsStatus(1800);
+  else $('page-text').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 /* ── global search ─────────────────────────────────────── */
@@ -948,15 +1172,227 @@ function mdLite(src) {
   return h;
 }
 
+/* ── fullscreen reading + gestures + quick menu ────────── */
+function toggleFs() { setFs(!document.body.classList.contains('fs')); }
+function setFs(on) {
+  document.body.classList.toggle('fs', !!on);
+  const b = $('tb-fs');
+  if (b) { b.textContent = on ? '✕' : '⛶'; b.title = on ? 'exit fullscreen (esc)' : 'fullscreen reading (f)'; }
+  if (on) {
+    showFsStatus(2800);
+    // the browser's own back-swipe on phones should not scroll the page
+    document.body.style.overflow = on ? 'hidden' : '';
+  } else {
+    document.body.style.overflow = '';
+  }
+}
+function showFsStatus(ms = 2400) {
+  const el = $('fs-status'), b = state.book;
+  if (!el || !b) return;
+  const i = b.page_nums.indexOf(state.cur);
+  const n = b.page_nums.length;
+  el.querySelector('.t').textContent = b.title || b.path;
+  el.querySelector('.p').textContent =
+    `p. ${state.cur} of ${b.page_nums[n - 1]} · ${n > 1 ? Math.round(100 * i / (n - 1)) : 100}%`;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), ms);
+}
+function flashTap(ch, x) {
+  const el = document.createElement('div');
+  el.className = 'tap-flash';
+  el.textContent = ch;
+  if (x < window.innerWidth / 2) el.style.left = '14px';
+  else el.style.right = '14px';
+  document.body.appendChild(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('show')));
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 550); }, 160);
+}
+
+/* taps + swipes on the page panes. Single tap turns pages ONLY in
+   fullscreen (a plain click must stay a click for text selection);
+   double-tap opens the quick menu everywhere; a horizontal swipe turns
+   the page on touch devices (vertical scroll stays native via
+   touch-action: pan-y). */
+function bindPanesGestures(panes) {
+  let pd = null, lastTapAt = 0, lastTapX = 0, lastTapY = 0, tapTimer = 0;
+  panes.addEventListener('pointerdown', e => {
+    pd = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false };
+  }, { passive: true });
+  panes.addEventListener('pointermove', e => {
+    if (pd && Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 12) pd.moved = true;
+  }, { passive: true });
+  panes.addEventListener('pointerup', e => {
+    if (!pd) return;
+    const d = pd; pd = null;
+    if (d.moved || Date.now() - d.t > 420) return;          // drag / long-press
+    if (e.target.closest && e.target.closest('button,input,select,a')) return;
+    if (!state.book) return;
+    const now = Date.now();
+    const dbl = now - lastTapAt < 320 &&
+                Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 80;
+    lastTapAt = now; lastTapX = e.clientX; lastTapY = e.clientY;
+    if (dbl) {
+      clearTimeout(tapTimer); tapTimer = 0; lastTapAt = 0;
+      flushPos();
+      openSheet();
+      return;
+    }
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => {
+      if (!document.body.classList.contains('fs')) return;
+      const w = window.innerWidth;
+      if (e.clientX < w * 0.38) { step(-1); flashTap('‹', e.clientX); }
+      else if (e.clientX > w * 0.62) { step(1); flashTap('›', e.clientX); }
+      else showFsStatus(2200);
+    }, 260);
+  });
+  panes.addEventListener('pointercancel', () => { pd = null; });
+
+  let sw = null;
+  panes.addEventListener('touchstart', e => {
+    sw = e.touches.length === 1
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() }
+      : null;
+  }, { passive: true });
+  panes.addEventListener('touchend', e => {
+    if (!sw || e.changedTouches.length !== 1) { sw = null; return; }
+    const s = sw; sw = null;
+    const dx = e.changedTouches[0].clientX - s.x;
+    const dy = e.changedTouches[0].clientY - s.y;
+    if (Date.now() - s.t > 700 || sheetOpen()) return;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > 1.6 * Math.abs(dy)) {
+      step(dx < 0 ? 1 : -1);
+      if (document.body.classList.contains('fs')) showFsStatus(1800);
+    }
+  }, { passive: true });
+}
+
+/* ── quick menu (double-tap) ───────────────────────────── */
+function sheetOpen() { return !!document.getElementById('sheet-wrap'); }
+function openSheet() {
+  if (!state.book) return;
+  closeSheet();
+  const b = state.book;
+  const n = b.page_nums.length;
+  const i = Math.max(0, b.page_nums.indexOf(state.cur));
+  const pct = n > 1 ? Math.round(100 * i / (n - 1)) : 100;
+  const onBm = !!(bmEntry(b.path).bookmarked || b.bookmarked);
+  const fs = document.body.classList.contains('fs');
+  const wrap = document.createElement('div');
+  wrap.id = 'sheet-wrap';
+  wrap.innerHTML = `
+  <div class="sheet-back" onclick="closeSheet()"></div>
+  <div class="sheet" role="dialog" aria-label="reading menu">
+    <div class="sh-h">
+      <span class="t">${esc(b.title || b.path)}</span>
+      <button class="sh-x" onclick="closeSheet()" aria-label="close">✕</button>
+    </div>
+    <div class="prog">p. ${state.cur} of ${b.page_nums[n - 1]} · page ${i + 1}/${n} · ${pct}% read</div>
+    <div class="row">
+      <span class="lbl">Go to page</span>
+      <input type="range" id="sh-range" min="0" max="${n - 1}" value="${i}"
+             oninput="shRangeMove()" aria-label="page position">
+      <input type="number" id="sh-pg" min="${b.page_nums[0]}" max="${b.page_nums[n - 1]}"
+             value="${state.cur}">
+      <button onclick="shGo()">go</button>
+    </div>
+    <div class="row btns">
+      <button onclick="bmToggle()">${onBm ? '✓ bookmarked' : '🔖 bookmark'}</button>
+      <button onclick="shFs()">${fs ? '✕ exit fullscreen' : '⛶ fullscreen'}</button>
+    </div>
+    ${b.has_pdf || b.has_images ? `
+    <div class="row btns">
+      <button onclick="shView('text')">text</button>
+      <button onclick="shView('${b.has_pdf ? 'pdf' : 'img'}')">${b.has_pdf ? 'pdf' : 'img'}</button>
+      <button onclick="shView('split')">split</button>
+    </div>` : ''}
+    <div class="row btns">
+      <span class="lbl sm">text size</span>
+      <button onclick="shFont(-1)" title="smaller text">A−</button>
+      <button onclick="shFont(1)" title="bigger text">A+</button>
+      <span id="sh-font" class="dim" style="font-size:12px">${Math.round(fscale() * 100)}%</span>
+      <span style="flex:1"></span>
+      <span class="dim" style="font-size:11.5px">position auto-saved</span>
+    </div>
+    <div class="row search">
+      <input type="text" id="sh-search" placeholder="search in this book… (Enter)" autocomplete="off">
+      <button onclick="shSearch()">search</button>
+    </div>
+    <div class="sres" id="sh-sres" style="display:none"></div>
+  </div>`;
+  document.body.appendChild(wrap);
+  window._shpgs = b.page_nums;
+  $('sh-search').onkeydown = e => { if (e.key === 'Enter') shSearch(); };
+  $('sh-pg').onkeydown = e => { if (e.key === 'Enter') shGo(); };
+}
+function closeSheet() {
+  const w = document.getElementById('sheet-wrap');
+  if (w) w.remove();
+  delete window._shpgs;
+}
+function shRangeMove() {
+  const r = $('sh-range'), pg = $('sh-pg');
+  if (r && pg && window._shpgs) pg.value = window._shpgs[+r.value];
+}
+function shGo() {
+  const pg = $('sh-pg');
+  const n = parseInt(pg ? pg.value : '', 10);
+  if (!n || !state.book.page_nums.includes(n)) { flash(`page ${n} not in this book`); return; }
+  closeSheet();
+  gotoPage(n);
+}
+function shView(v) {
+  setView(v);
+  loadPage();
+  pushUrl();
+  openSheet();
+}
+function shFs() {
+  toggleFs();
+  openSheet();
+}
+async function shSearch() {
+  const q = $('sh-search').value.trim(), box = $('sh-sres');
+  if (!q) return;
+  box.style.display = '';
+  box.innerHTML = '<div class="empty">searching…</div>';
+  try {
+    const j = await api(`/api/search?path=${encodeURIComponent(state.book.path)}&q=${encodeURIComponent(q)}`);
+    if (!j.results.length) { box.innerHTML = '<div class="empty">no matches</div>'; return; }
+    box.innerHTML = j.results.map(r =>
+      `<div class="item" onclick="shGoTo(${r.page})">
+        <span class="pg">p.${r.page}</span>${esc(r.snippet)}</div>`).join('');
+  } catch (e) { box.innerHTML = `<div class="empty" style="color:var(--err)">${esc(e.message)}</div>`; }
+}
+function shGoTo(n) { closeSheet(); gotoPage(n); }
+
 /* ── keyboard ──────────────────────────────────────────── */
 document.addEventListener('keydown', e => {
-  if (state.mode !== 'book' || !state.book) return;
+  if (sheetOpen()) {                    // menu open: Esc closes, typing works
+    if (e.key === 'Escape') { e.preventDefault(); closeSheet(); }
+    return;
+  }
+  const inFs = document.body.classList.contains('fs');
+  if (state.mode !== 'book' || !state.book) {
+    if (e.key === 'Escape' && inFs) { e.preventDefault(); setFs(false); }
+    return;
+  }
   const tag = (e.target.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'ArrowRight' || e.key === 'n') { e.preventDefault(); step(1); }
-  else if (e.key === 'ArrowLeft' || e.key === 'p') { e.preventDefault(); step(-1); }
+  if (tag === 'input' || tag === 'textarea' || e.metaKey || e.ctrlKey || e.altKey) {
+    if (e.key === 'Escape' && inFs) { e.preventDefault(); setFs(false); }
+    return;
+  }
+  if (e.key === 'ArrowRight' || e.key === 'n' || e.key === ' ' || e.key === 'PageDown') {
+    e.preventDefault(); step(1);
+  }
+  else if (e.key === 'ArrowLeft' || e.key === 'p' || e.key === 'PageUp') {
+    e.preventDefault(); step(-1);
+  }
   else if (e.key === 'Home') { e.preventDefault(); gotoPage(state.book.page_nums[0]); }
   else if (e.key === 'End') { e.preventDefault(); gotoPage(state.book.page_nums.at(-1)); }
+  else if (e.key === 'f') { e.preventDefault(); toggleFs(); }
+  else if (e.key === 'Escape' && inFs) { e.preventDefault(); setFs(false); }
 });
 
 /* ── boot ──────────────────────────────────────────────── */
@@ -977,7 +1413,7 @@ async function boot() {
     if (gs.value.trim()) globalSearch();
   };
   gs.placeholder = 'Search all books by title / author…';
-  await loadUrl();
+  await Promise.all([loadBm(), loadUrl()]);
 }
 boot();
 </script>

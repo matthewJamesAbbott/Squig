@@ -10,3 +10,4 @@ base/gui/config.json
 base/gui/tasks.json
 base/gui/logs/
 base/reader/cache/
+base/reader/bookmarks.json

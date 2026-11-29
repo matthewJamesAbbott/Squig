@@ -172,6 +172,36 @@ CACHE_MAX_FILES = int(os.environ.get("CACHE_MAX_FILES", "1500"))
 CACHE_MAX_BYTES = int(os.environ.get("CACHE_MAX_BYTES", str(600 * 1024 * 1024)))
 BOOK_LRU = int(os.environ.get("BOOK_LRU", "12"))   # full books held in memory
 
+# ── Reading positions + bookmarks (small local JSON, user data) ─────────────
+# One entry per book the user has opened, keyed by DDC-relative path:
+#   {"books": {"600/xxx.parquet": {"page": 42, "bookmarked": true,
+#                                   "title": ..., "authors": ..., "ddc": ...,
+#                                   "pages": 1234, "updated": 1795...}}}
+# 'page'  = last page read (auto-saved by the reader UI on every page change)
+# 'bookmarked' = explicitly in the user's "reading list" (toolbar / menu 🔖)
+BOOKMARKS_FILE = Path(__file__).resolve().parent / "bookmarks.json"
+_bookmarks_lock = threading.Lock()
+
+
+def _bookmarks_load() -> dict:
+    """All saved positions/bookmarks. Call with _bookmarks_lock held."""
+    try:
+        d = json.loads(BOOKMARKS_FILE.read_text())
+        books = d.get("books", {}) if isinstance(d, dict) else {}
+        return books if isinstance(books, dict) else {}
+    except Exception:
+        return {}
+
+
+def _bookmarks_save(books: dict) -> None:
+    try:
+        tmp = BOOKMARKS_FILE.with_name(BOOKMARKS_FILE.name + ".tmp")
+        with open(tmp, "w") as f:
+            json.dump({"books": books}, f, indent=1, ensure_ascii=False)
+        tmp.replace(BOOKMARKS_FILE)
+    except OSError:
+        pass
+
 QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
 EMBED_BASE_URL = os.environ.get("EMBED_BASE_URL", "http://localhost:11434")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "bge-m3")
@@ -1501,6 +1531,9 @@ def api_book():
                 pdf_pages = _open_pdf(b.pdf).page_count
             except Exception:
                 pdf_pages = 0
+    rel = str(p.relative_to(DDC_ROOT))
+    with _bookmarks_lock:
+        bm = _bookmarks_load().get(rel) or {}
     return jsonify({
         "path": request.args.get("path"),
         "title": b.meta.get("final_title") or p.stem,
@@ -1514,7 +1547,68 @@ def api_book():
         "has_pdf": b.pdf.exists(),
         "has_images": bool(b.image_paths),
         "pdf_pages": pdf_pages,
+        "last_page": bm.get("page"),
+        "bookmarked": bool(bm.get("bookmarked")),
     })
+
+
+@app.get("/api/bookmarks")
+def api_bookmarks_list():
+    """All saved reading positions + bookmarks (newest first)."""
+    with _bookmarks_lock:
+        books = _bookmarks_load()
+    items = sorted(books.items(),
+                   key=lambda kv: kv[1].get("updated") or 0, reverse=True)
+    # entries are keyed by path; echo the key into each entry so clients
+    # (the reading-now list, ddq, OWUI) don't have to re-key them.
+    return jsonify(books={rel: {**e, "path": rel} for rel, e in items})
+
+
+@app.post("/api/bookmarks")
+def api_bookmarks_upsert():
+    """Upsert one book's entry.
+
+    Body: {"path": "<ddc-relative path>", "page": N?, "bookmark": bool?,
+           "title"?, "authors"?, "ddc"?, "pages"?}
+    'page' auto-saves the last read position; 'bookmark' toggles the
+    reading list. Meta fields are cached server-side so the reading list
+    renders without re-reading the parquets."""
+    data = request.get_json(force=True, silent=True) or {}
+    rel = str(data.get("path") or "").strip().lstrip("/")
+    if not rel:
+        abort(400, description="path is required")
+    p = safe_path(rel)
+    if not (p.is_file() and p.suffix.lower() == ".parquet") or not is_book_parquet(p):
+        abort(404, description="not a book parquet")
+    with _bookmarks_lock:
+        books = _bookmarks_load()
+        e = dict(books.get(rel) or {})
+        if data.get("page") is not None:
+            try:
+                e["page"] = max(1, int(data["page"]))
+            except (TypeError, ValueError):
+                abort(400, description="page must be an integer")
+        if data.get("bookmark") is not None:
+            e["bookmarked"] = bool(data["bookmark"])
+        for k in ("title", "authors", "ddc"):
+            if data.get(k):
+                e[k] = str(data[k])
+        if data.get("pages"):
+            try:
+                e["pages"] = max(1, int(data["pages"]))
+            except (TypeError, ValueError):
+                pass
+        e["updated"] = time.time()
+        # keep the file bounded: cap at the 500 most-recently-active books
+        if len(books) >= 500:
+            ranked = sorted(
+                {**books, rel: e}.items(),
+                key=lambda kv: kv[1].get("updated") or 0, reverse=True)
+            keep = set(k for k, _ in ranked[:500])
+            books = {k: v for k, v in books.items() if k in keep}
+        books[rel] = e
+        _bookmarks_save(books)
+    return jsonify(entry={**e, "path": rel})
 
 
 @app.get("/api/page")
