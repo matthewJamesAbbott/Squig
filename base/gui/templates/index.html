@@ -40,6 +40,26 @@
   .pow-btn { margin-top: 0; }
   .pow-btn.on { border-color: var(--ok); color: var(--ok); font-weight: 600; }
   .gpu-pow { display: flex; gap: 6px; margin-top: 8px; }
+  /* GPU passthrough (host <-> libvirt) */
+  .pass-head { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; flex-wrap: wrap; }
+  .pass-head .lbl { font-weight: 600; font-size: 14px; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 9px;
+           border-radius: 999px; vertical-align: 1px; margin-left: 6px; }
+  .badge.host { color: var(--ok); border: 1px solid var(--ok); background: rgba(63,185,111,.12); }
+  .badge.libvirt { color: #b18cff; border: 1px solid #8a5cf5; background: rgba(138,92,245,.12); }
+  .badge.idle { color: var(--dim); border: 1px solid var(--border); background: var(--panel2); }
+  .pass-card .sub.mono { font-family: var(--mono); font-size: 11.5px; }
+  .pass-procs { color: var(--warn); font-size: 12px; margin-top: 5px; }
+  .pass-procs.free { color: var(--dim); }
+  .pass-btn { width: 100%; margin-top: 10px; }
+  .pass-btn:disabled { opacity: .55; cursor: not-allowed; }
+  .pass-btn.arm { background: var(--warn); color: #1f1505; }
+  .pass-err { font-size: 12px; margin-top: 6px; min-height: 14px; color: var(--err);
+              white-space: pre-line; }
+  .pass-err.ok { color: var(--ok); }
+  .pass-log { background: #0a0d12; border: 1px solid var(--border); border-radius: 8px;
+              padding: 8px 12px; font: 11.5px/1.7 var(--mono); color: var(--dim);
+              max-height: 170px; overflow-y: auto; margin-top: 12px; white-space: pre-line; }
   .bar { height: 8px; background: var(--panel2); border-radius: 4px; margin: 8px 0 4px; overflow: hidden; }
   .bar > div { height: 100%; background: var(--accent); }
   .bar > div.hot { background: var(--warn); }
@@ -153,6 +173,18 @@
     <span id="pow-warn" style="color:var(--warn); font-size:12px"></span>
   </div>
   <div class="gpus" id="gpus"></div>
+
+  <!-- ─────────────── GPU passthrough (host ⇄ libvirt) ─────────────── -->
+  <div class="pass" style="margin-bottom:18px">
+    <div class="pass-head">
+      <span class="lbl">🔀 GPU passthrough</span>
+      <span class="tag" style="font-size:10.5px; color:var(--dim); border:1px solid var(--border);
+            border-radius:4px; padding:1px 6px">runtime · host ⇄ libvirt/vfio-pci · no reboot · per-GPU</span>
+      <span id="pass-warn" style="margin-left:auto; color:var(--warn); font-size:12px"></span>
+    </div>
+    <div class="gpus" id="pass-gpus"></div>
+    <div class="pass-log" id="pass-log"></div>
+  </div>
 
   <!-- ─────────────── PIPELINE PROGRESS (live, OCR + indexing) ─────────────── -->
   <div class="card" id="pipeline-progress" style="margin-bottom:18px">
@@ -599,6 +631,108 @@ async function refreshServices() {
     }
   } catch (e) { console.warn(e); }
 }
+
+// ── GPU passthrough (host ⇄ libvirt/vfio-pci) ───────────────────────
+let passFlight = {};            // bdf -> true while a toggle is in flight
+window.__passGpus = {};         // bdf -> latest /api/gpus entry
+const vmDown = s => !s || /^shut off|shutoff|inactive/i.test(String(s));
+function passBadge(g) {
+  if (g.driver === 'nvidia') return '<span class="badge host">Host</span>';
+  if (g.driver === 'vfio-pci') return '<span class="badge libvirt">Libvirt</span>';
+  return `<span class="badge idle">${g.driver ? esc(g.driver) : 'Idle'}</span>`;
+}
+function passCard(g) {
+  window.__passGpus[g.bdf] = g;
+  const procs = g.processes || [];
+  const busy = procs.length > 0;
+  const vms = g.vms || [];
+  const disp = g.display || [];
+  const runningVms = vms.filter(v => !vmDown(v.state));
+  const dir = g.driver === 'vfio-pci' ? 'to-host' : 'to-vfio';
+  const needsForce = (dir === 'to-host' && runningVms.length) ||
+                     (dir === 'to-vfio' && disp.length);
+  const inFlight = !!passFlight[g.bdf];
+  const sub = [g.bdf, `IOMMU group ${g.iommu_group ?? '?'}${
+    (g.iommu_members || []).length > 1 ? ' (with ' + g.iommu_members.slice(1).join(', ') + ')' : ''}`];
+  if (vms.length) sub.push('VM: ' + vms.map(v => `${v.vm} (${v.state})`).join(', '));
+  if (disp.length) sub.push('display: ' + disp.join(', '));
+  if (g.smi) sub.push(`nvidia-smi GPU${g.smi.index}`);
+  const procsHtml = busy
+    ? `<div class="pass-procs">⚠ in use: ${procs.map(p => `${esc(p.name)} (pid ${p.pid})`).join(', ')}</div>`
+    : '<div class="pass-procs free">idle — no compute processes</div>';
+  const label = inFlight ? 'toggling…'
+    : dir === 'to-host' ? '→ Host (nvidia)' : '→ Passthrough (vfio)';
+  const title = inFlight ? 'toggle in progress'
+    : busy ? `GPU in use by: ${procs.map(p => esc(p.name)).join(', ')} — nothing is auto-killed`
+    : needsForce ? 'click once to arm, again to confirm (stops VM / releases display)'
+    : 'switch the PCI driver binding — no reboot, per-GPU only';
+  return `<div class="gpu-card pass-card">
+    <div class="name">${esc(g.name)}${passBadge(g)}</div>
+    <div class="sub mono">${sub.map(esc).join(' · ')}</div>
+    ${procsHtml}
+    <button class="pass-btn" id="pass-btn-${g.bdf}"
+      ${inFlight || busy ? 'disabled' : ''}
+      title="${title}"
+      onclick="gpuPassToggle('${g.bdf}')">${label}</button>
+    <div class="pass-err" id="pass-err-${g.bdf}"></div>
+  </div>`;
+}
+async function gpuPassToggle(bdf) {
+  const g = window.__passGpus[bdf];
+  const btn = $('pass-btn-' + bdf), err = $('pass-err-' + bdf);
+  if (!g || !btn) return;
+  const dir = g.driver === 'vfio-pci' ? 'to-host' : 'to-vfio';
+  const runningVms = (g.vms || []).filter(v => !vmDown(v.state));
+  const needsForce = (dir === 'to-host' && runningVms.length) ||
+                     (dir === 'to-vfio' && (g.display || []).length);
+  let force = false;
+  if (needsForce && !btn.dataset.armed) {       // two-step confirmation
+    btn.dataset.armed = '1';
+    btn.classList.add('arm');
+    const what = (dir === 'to-host' && runningVms.length)
+      ? `Stop VM "${runningVms[0].vm}"` : 'Release display';
+    const dest = dir === 'to-host' ? 'Host' : 'Passthrough';
+    btn.textContent = `${what} → ${dest}? (click again)`;
+    clearTimeout(btn._armT);
+    btn._armT = setTimeout(() => { btn.dataset.armed = ''; btn.classList.remove('arm'); refreshGpuPass(); }, 6000);
+    return;
+  }
+  if (btn.dataset.armed) { force = true; btn.dataset.armed = ''; }
+  btn.classList.remove('arm');
+  passFlight[bdf] = true; btn.disabled = true; btn.textContent = 'toggling…';
+  err.classList.remove('ok'); err.textContent = '';
+  try {
+    const r = await api(`/api/gpus/${bdf}/${dir}`, { method: 'POST', body: JSON.stringify({ force }) });
+    err.classList.add('ok');
+    err.textContent = r.note || 'done';
+  } catch (e) {
+    err.textContent = e.message || String(e);
+  }
+  delete passFlight[bdf];
+  setTimeout(refreshGpuPass, 1000);
+}
+async function refreshGpuPass() {
+  const grid = $('pass-gpus'), logEl = $('pass-log'), warn = $('pass-warn');
+  if (!grid) return;
+  warn.textContent = '';
+  try {
+    const gpus = await api('/api/gpus');
+    grid.innerHTML = (gpus || []).map(passCard).join('')
+      || '<div class="gpu-card"><div class="sub">no NVIDIA devices found</div></div>';
+  } catch (e) {
+    let setup = '';
+    try { setup = ((await api('/api/gpus/log')).sudo_setup) || ''; } catch (e2) {}
+    grid.innerHTML = `<div class="gpu-card"><div class="sub">status unavailable: ${esc(e.message || e)}
+      ${setup ? `<br>one-time fix: <code style="font-size:11px">${esc(setup)}</code>` : ''}</div></div>`;
+    warn.textContent = '⚠ GPU helper not reachable';
+  }
+  try {
+    const lg = await api('/api/gpus/log');
+    logEl.textContent = (lg.lines || []).join('\n')
+      || 'no toggle operations yet — this mirrors /var/log/gpu-toggle.log';
+    if (lg.sudo_ok === false) warn.textContent = '⚠ passwordless sudo rule missing — one-time line shown above the log';
+  } catch (e) { /* the log is best-effort */ }
+}
 function updateOcrGpuHint(fromRender) {
   const el = $('ocr-gpus');
   const sel = [...document.querySelectorAll('#ocr-gpus input:checked')].map(i => i.value);
@@ -964,10 +1098,11 @@ async function fillConfig() {
 }
 (async () => {
   await fillConfig();
-  refreshServices(); refreshTasks(); refreshPipeline();
+  refreshServices(); refreshTasks(); refreshPipeline(); refreshGpuPass();
   setInterval(refreshServices, 5000);
   setInterval(refreshTasks, 2500);
   setInterval(refreshPipeline, 5000);
+  setInterval(refreshGpuPass, 10000);   // GPU passthrough status + log
 })();
 </script>
 </body>

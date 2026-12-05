@@ -1,0 +1,1 @@
+matt ALL=(root) NOPASSWD: /home/matt/base/gui/gpu_toggle.py

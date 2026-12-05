@@ -236,6 +236,23 @@ other books/domains, deduped, joinable via `hit_refs`). The autonomous loop:
 - **GPU cards** — per-GPU VRAM/utilisation; power-limit buttons
   (`nvidia-smi -pl`, e.g. 150 W / 300 W on the V100s, one-time passwordless
   sudo, choice saved to `config.json` and re-applied at boot).
+- **GPU passthrough (host ⇄ libvirt)** — a section listing all 4 GPUs (BDF,
+  model, driver, IOMMU group, compute processes, VM assignment, connected
+  display) with a per-GPU toggle that swaps the PCI driver binding at
+  runtime — no reboot, and it never touches running pipeline tasks. The
+  privileged half is `gpu_toggle.py` (system python3, stdlib only) run as
+  root through a NOPASSWD rule for that single file
+  (`install-gpu-toggle-sudo.sh` → `/etc/sudoers.d/gpu-toggle`). A toggle
+  moves the *whole IOMMU group* (a P2000's audio function rides along).
+  Safety gates enforced in the helper: compute processes → 409 (nothing is
+  ever killed); running VM / connected display → 409 unless `force` (the VM
+  is `virsh destroy`-ed / the display released); nvidia-persistenced is
+  stopped around the unbind and persistent mode off before it (restored on
+  the way back); every sysfs write is timeout-wrapped with automatic
+  rollback to the original drivers. Endpoints: `GET /api/gpus`,
+  `GET /api/gpus/log`, `POST /api/gpus/<bdf>/to-vfio` / `to-host`; every op
+  goes to `/var/log/gpu-toggle.log` and the last ~20 are shown in the
+  section.
 - **Services** — Qdrant (docker compose start/stop), Ollama (pick GPU, pull
   models), and the **squig LLM card**: which profile is loaded, health,
   uptime, V100 VRAM, log tail, and **stop/unload** (frees both V100s' VRAM —
@@ -251,6 +268,17 @@ other books/domains, deduped, joinable via `hit_refs`). The autonomous loop:
 | 0 | Tesla V100-SXM2 32 GB | `cuda:0` | **vLLM squigFast** (tensor-parallel with GPU 2) — do not touch |
 | 1 | **Quadro P2000 5 GB** | `cuda:2` | **marker OCR + Ollama index worker** |
 | 2 | Tesla V100-SXM2 32 GB | `cuda:1` | **vLLM squigFast** — do not touch |
+| 3* | **Quadro P2000 5 GB (Dell)** | `cuda:3`* | **4th GPU — vfio-pci at boot (libvirt passthrough)**; host-bound only after a dashboard toggle |
+
+\* The P2000 #2 (PCI `86:00.0` + audio `86:00.1`, IOMMU group 8) boots on
+**vfio-pci** via `/etc/udev/rules.d/99-vfio-p2000.rules` (the boot-time
+fallback) and is **absent from nvidia-smi/torch while passed through** —
+it appears as index 3 / `cuda:3` only when host-bound. It is toggled at
+runtime from the dashboard's **GPU passthrough** section (no reboot,
+per-GPU; the boot udev rule is left in place as the fallback). The rule
+only fires on device *add*, so a udev re-probe won't flip a binding — but
+a full PCI remove+rescan after a `to-host` (which clears the
+`driver_override`) puts the card back on vfio-pci.
 
 Gotcha (bit us once, 2026-11-25): torch's default *performance-based* ordering
 does **not** match nvidia-smi's PCI ordering — `--device cuda:1` points at a
@@ -264,7 +292,7 @@ OCR fine there. If a 3000-page monster or heavy colour work OOMs it, use a
 free V100 (`--device cuda:0` after unloading the squig LLM, or the incoming
 16 GB V100 when it arrives).
 
-## 9. Current status (2026-11-29)
+## 9. Current status (2026-12-05)
 
 - **Library**: 650 book parquets, ~23 GB, in the DDC tree; Qdrant `ddc-books`
   = **186,938 points** (650/650 books indexed). Reader/dashboard/MCP/OWUI
@@ -324,6 +352,24 @@ free V100 (`--device cuda:0` after unloading the squig LLM, or the incoming
   script in QuickJS against a DOM stub + fake fetch (fullscreen/gestures/
   menu/bookmarks/position round-trips), plus live curl checks of every new
   endpoint.
+- **GPU passthrough manager** (2026-12-05, `gui/`): the dashboard now
+  toggles each of the 4 GPUs between host (nvidia) and libvirt/vfio-pci at
+  runtime — no reboot, per-GPU, whole IOMMU group (a P2000's audio function
+  rides along), 409-guarded against compute processes (nothing is ever
+  killed), running VM and connected display (force destroys the VM /
+  releases the display), nvidia-persistenced stopped around the unbind,
+  sysfs writes timeout-wrapped with automatic rollback. Root side:
+  `gpu_toggle.py` (stdlib-only helper) + a single-file NOPASSWD rule
+  (`install-gpu-toggle-sudo.sh` → `/etc/sudoers.d/gpu-toggle`); every op
+  logged to `/var/log/gpu-toggle.log` and shown in the dashboard.
+  Live-verified: 409 on every busy GPU while VLLM / ollama / OCR kept
+  running, and a real toggle (P2000 #2 → host, now nvidia-smi index 3).
+- **`rename_ddc_collection.py` survives a bad book** (2026-12-05): an
+  unreadable/corrupt parquet (or any per-book failure mid-run) now logs
+  `SKIP`/`ERROR` + a one-line/traceback reason and continues with the next
+  book instead of crashing the whole run; verified live with truncated and
+  non-parquet fixtures (skipped, run continues, exit 0) plus a simulated
+  mid-copy I/O error.
 - **Known tree state**: ~520 pre-existing books reference page images in
   deleted staging dirs (their text/parquet is fine; re-OCR repairs images);
   5 pre-existing duplicate identities (validator lists them).
@@ -340,7 +386,7 @@ free V100 (`--device cuda:0` after unloading the squig LLM, or the incoming
 | `~/base/rename_ddc_collection.py` | stage 3 (classify into DDC tree) |
 | `~/base/validate_ddc_tree.py` | stage 4 (audit) |
 | `~/DDC/indexer/index_books.py` | stage 5 (Qdrant indexing) |
-| `~/base/gui/` | dashboard (:8070): `app.py`, `templates/`, `config.json`, `run.sh`, `set_gpu_power.sh` |
+| `~/base/gui/` | dashboard (:8070): `app.py`, `templates/`, `config.json`, `run.sh`, `set_gpu_power.sh`, `gpu_toggle.py` (root-side GPU passthrough helper), `gpu-toggle.sudoers` + `install-gpu-toggle-sudo.sh` (one-time NOPASSWD rule) |
 | `~/base/reader/` | reader (:8071): `app.py`, `mcp_server.py` (13 MCP tools), `ddc_owui.py` (bridge :8072), `ddq` (CLI), `hits_db.py`, `bookmarks.json` (reading positions + reading list, `GET/POST /api/bookmarks`), `query-ollama.sh` (CPU embed worker), `start-all.sh` |
 | `~/base/PIPELINE.md`, `~/base/SYSTEM.md`, `~/base/reader/README.md`, `~/DDC/indexer/README.md` | documentation |
 | `~/.ddc-progress/` | live pipeline state files (ocr_*.json, index_*.json) |

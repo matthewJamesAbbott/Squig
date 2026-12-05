@@ -352,6 +352,158 @@ def gpu_set_power(target, watts) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# GPU passthrough toggle (host nvidia <-> libvirt/vfio-pci)
+#
+# The privileged half (PCI sysfs writes, systemctl, virsh) lives in
+# gui/gpu_toggle.py and runs as root via a NOPASSWD sudoers rule
+# (/etc/sudoers.d/gpu-toggle — the exact line is below and is also shown
+# in the UI when the rule is missing). This module only orchestrates:
+# call the helper, map its JSON to HTTP, keep a single-toggle lock, cache
+# the status for 5 s, and surface the operation log.
+# ---------------------------------------------------------------------------
+GPU_TOGGLE_HELPER = str(GUI_DIR / "gpu_toggle.py")   # exec'd directly (shebang)
+GPU_TOGGLE_LOCK = threading.Lock()          # one toggle at a time, period
+GPU_TOGGLE_CACHE = {"st": None, "at": 0.0}
+GPU_TOGGLE_LOG = Path("/var/log/gpu-toggle.log")
+
+# One-time setup shown in the UI while the rule is missing — a script the
+# user runs with one typed command (the raw rule lives in gpu-toggle.sudoers
+# next to the helper; visudo-validated before install).
+SUDO_TOGGLE_RULE = (f"bash {GUI_DIR}/install-gpu-toggle-sudo.sh")
+
+
+def _gpu_toggle_run(op: str, bdf: Optional[str] = None, force: bool = False,
+                    timeout: float = 180) -> tuple:
+    """Run one helper op under `sudo -n`. Returns (http_code, payload).
+
+    The helper is exec'd directly (shebang -> system python3); the
+    sudoers rule names just that file, which allows any arguments."""
+    cmd = [SUDO_BIN, "-n", GPU_TOGGLE_HELPER, op]
+    if bdf:
+        cmd.append(bdf)
+    if force:
+        cmd.append("--force")
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 500, {"ok": False, "code": "timeout",
+                     "error": f"toggle timed out after {int(timeout)} s — "
+                              f"check lspci -k /var/log/gpu-toggle.log"}
+    payload = {}
+    for line in reversed((r.stdout or "").strip().splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            payload = json.loads(line)
+            break
+        except json.JSONDecodeError:
+            continue
+    if not payload:
+        err = (r.stderr or r.stdout or "").strip()[-300:] or f"exit {r.returncode}"
+        payload = {"ok": False, "code": "bad_output", "error": err}
+    if r.returncode == 1 and payload.get("code") == "bad_output" \
+            and "password" in str(payload["error"]).lower():
+        # `sudo -n` itself failed -> the NOPASSWD rule is not installed.
+        payload = {"ok": False, "code": "sudo_missing",
+                   "error": "passwordless sudo rule for the GPU helper is "
+                            "missing — install it once (line below)"}
+    return int(payload.get("http", 500)), payload
+
+
+def gpu_toggle_status(refresh: bool = False) -> dict:
+    """Latest helper status, cached 5 s (status runs lspci + nvidia-smi)."""
+    now = time.time()
+    if not refresh and GPU_TOGGLE_CACHE["st"] is not None \
+            and now - GPU_TOGGLE_CACHE["at"] < 5.0:
+        return GPU_TOGGLE_CACHE["st"]
+    http, payload = _gpu_toggle_run("status", timeout=60)
+    st = payload if payload.get("ok") else {
+        "ok": False, "gpus": [], "persistenced": None, "modeset": None,
+        "vfio_groups": [],
+        "sudo_setup": SUDO_TOGGLE_RULE,
+        "error": payload.get("error", f"helper failed ({http})"),
+    }
+    st.setdefault("sudo_setup", SUDO_TOGGLE_RULE)
+    st["sudo_ok"] = bool(st.get("ok"))
+    GPU_TOGGLE_CACHE["st"] = st
+    GPU_TOGGLE_CACHE["at"] = now
+    return st
+
+
+def gpu_toggle_log_tail(n: int = 20) -> list:
+    try:
+        lines = [l for l in GPU_TOGGLE_LOG.read_text().splitlines()
+                 if l.strip()]
+        return lines[-n:]
+    except OSError:
+        return []
+
+
+def gpu_toggle_perform(bdf: str, direction: str) -> tuple:
+    """to-vfio / to-host under the single-toggle lock. (http, payload)."""
+    data = request.get_json(silent=True) or {}
+    force = bool(data.get("force"))
+    if not GPU_TOGGLE_LOCK.acquire(blocking=False):
+        return 409, {"ok": False, "code": "in_progress",
+                     "error": "another GPU toggle is in progress"}
+    t0 = time.time()
+    try:
+        http, payload = _gpu_toggle_run(direction, bdf, force)
+    finally:
+        GPU_TOGGLE_LOCK.release()
+    payload["bdf"] = bdf
+    payload.setdefault("direction", direction)
+    payload["took_s"] = round(time.time() - t0, 1)
+    app.logger.info("gpu toggle %s %s force=%s -> %s (%.1fs)", bdf,
+                    direction, force, payload.get("code"),
+                    time.time() - t0)
+    return http, payload
+
+
+@app.get("/api/gpus")
+def api_gpus():
+    """ALL NVIDIA GPUs — host-bound (nvidia) and libvirt (vfio-pci) —
+    with driver, IOMMU group, compute processes, VM assignment and
+    display state. (Superset of the old nvidia-smi-only listing; the
+    power/VRAM cards still come from /api/services.)"""
+    st = gpu_toggle_status()
+    if not st.get("ok"):
+        return jsonify(st), 500
+    return jsonify(st["gpus"])
+
+
+@app.get("/api/gpus/log")
+def api_gpu_toggle_log():
+    """Operation log for the passthrough toggle (last 20 entries) + the
+    one-time sudo setup line when the NOPASSWD rule is missing."""
+    st = gpu_toggle_status()
+    return jsonify({"lines": gpu_toggle_log_tail(20),
+                    "sudo_ok": st.get("sudo_ok", False),
+                    "sudo_setup": st.get("sudo_setup")})
+
+
+@app.post("/api/gpus/<bdf>/to-vfio")
+def api_gpu_to_vfio(bdf):
+    """host (nvidia) -> libvirt (vfio-pci) for the GPU's whole IOMMU
+    group. body: {"force": true} to override the VM/display guards."""
+    return _toggle_reply(gpu_toggle_perform(bdf, "to-vfio"))
+
+
+@app.post("/api/gpus/<bdf>/to-host")
+def api_gpu_to_host(bdf):
+    """libvirt (vfio-pci) -> host (nvidia). body: {"force": true} to
+    destroy an assigned VM."""
+    return _toggle_reply(gpu_toggle_perform(bdf, "to-host"))
+
+
+def _toggle_reply(http_payload: tuple):
+    http, payload = http_payload
+    return jsonify(payload), http
+
+
+# ---------------------------------------------------------------------------
 # Task manager
 # ---------------------------------------------------------------------------
 @dataclass
@@ -1540,9 +1692,10 @@ def post_config():
     return jsonify(CONFIG)
 
 
-@app.get("/api/gpus")
-def api_gpus():
-    return jsonify(nvidia_smi_gpus())
+# NOTE: GET /api/gpus now lives in the "GPU passthrough toggle" section
+# above — it returns ALL four GPUs (nvidia + vfio-pci), not just the
+# nvidia-smi view. The VRAM/power cards still use nvidia_smi_gpus() via
+# /api/services.
 
 
 @app.post("/api/gpus/power")
